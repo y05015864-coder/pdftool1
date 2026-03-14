@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF結合・分割ツール</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- pdf-lib (PDF操作ライブラリ) -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    
+    <!-- JSZip (ZIP作成ライブラリ) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    
+    <!-- Google Fonts & Material Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Outlined" rel="stylesheet">
+
+    <!-- Tailwindの設定 (落ち着いた色合い・マテリアルデザイン風) -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Roboto', 'sans-serif'],
+                    },
+                    colors: {
+                        // 落ち着いたスレート（青灰色）ベースの配色
+                        mdBg: '#f1f5f9',       // slate-100
+                        mdSurface: '#ffffff',  // white
+                        mdPrimary: '#475569',  // slate-600
+                        mdPrimaryDark: '#334155',// slate-700
+                        mdText: '#1e293b',     // slate-800
+                        mdTextSecondary: '#64748b', // slate-500
+                        mdDivider: '#e2e8f0',  // slate-200
+                        mdError: '#b91c1c',    // red-700
+                    },
+                    boxShadow: {
+                        // マテリアルデザインのElevation
+                        'md-1': '0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.24)',
+                        'md-2': '0 3px 6px rgba(0,0,0,0.16), 0 3px 6px rgba(0,0,0,0.23)',
+                        'md-3': '0 10px 20px rgba(0,0,0,0.19), 0 6px 6px rgba(0,0,0,0.23)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: theme('colors.mdBg');
+            color: theme('colors.mdText');
+            -webkit-font-smoothing: antialiased;
+        }
+        
+        /* カスタムスクロールバー */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        /* ドロップゾーンのアニメーション */
+        .dropzone-active {
+            border-color: theme('colors.mdPrimary') !important;
+            background-color: #f8fafc !important;
+        }
+
+        /* リストアイテムのトランジション */
+        .list-item-enter {
+            opacity: 0;
+            transform: translateY(10px);
+            animation: fadeIn 0.3s ease forwards;
+        }
+
+        @keyframes fadeIn {
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        
+        /* マテリアル風リップルエフェクト（簡易版） */
+        .btn-ripple {
+            position: relative;
+            overflow: hidden;
+            transition: background-color 0.3s, box-shadow 0.3s;
+        }
+        .btn-ripple:active {
+            transform: translateY(1px);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-10 px-4">
+
+    <!-- ヘッダー -->
+    <header class="w-full max-w-3xl mb-8 text-center">
+        <h1 class="text-3xl font-medium tracking-tight text-mdText flex items-center justify-center gap-2">
+            <span class="material-icons-outlined text-mdPrimary text-4xl">picture_as_pdf</span>
+            PDF結合・分割ツール
+        </h1>
+        <p class="text-mdTextSecondary mt-2">PDFファイルの結合や、指定ページでの分割・抽出ができます</p>
+    </header>
+
+    <!-- メインカード -->
+    <main class="w-full max-w-3xl bg-mdSurface rounded-xl shadow-md-2 p-6 sm:p-8">
+        
+        <!-- モード切替タブ -->
+        <div class="flex border-b border-mdDivider mb-6 relative">
+            <button id="tabMerge" class="flex-1 py-3 text-center font-medium border-b-2 border-mdPrimary text-mdPrimary transition-colors">結合する</button>
+            <button id="tabSplit" class="flex-1 py-3 text-center font-medium border-b-2 border-transparent text-mdTextSecondary hover:text-mdText hover:bg-slate-50 transition-colors">分割する</button>
+        </div>
+
+        <!-- 共通エラーメッセージ表示エリア -->
+        <div id="errorMessage" class="hidden mb-6 p-3 bg-red-50 text-mdError rounded-md text-sm flex items-center gap-2 shadow-sm">
+            <span class="material-icons-outlined">error_outline</span>
+            <span id="errorText"></span>
+        </div>
+
+        <!-- ================= 結合モード (Merge Section) ================= -->
+        <div id="mergeSection">
+            <!-- ドラッグ＆ドロップエリア -->
+            <div id="dropzone" class="border-2 border-dashed border-slate-300 rounded-lg p-8 text-center cursor-pointer transition-colors duration-200 hover:bg-slate-50 hover:border-slate-400 group">
+                <input type="file" id="fileInput" multiple accept="application/pdf" class="hidden">
+                <span class="material-icons-outlined text-5xl text-slate-400 group-hover:text-mdPrimary transition-colors duration-200">upload_file</span>
+                <h3 class="mt-4 text-lg font-medium text-mdText">クリックまたはドラッグ＆ドロップでPDFを追加</h3>
+                <p class="mt-1 text-sm text-mdTextSecondary">※パスワード保護されていないPDFを選択してください</p>
+            </div>
+
+            <!-- 選択されたファイルリスト -->
+            <div class="mt-8">
+                <div class="flex justify-between items-end mb-3 px-1">
+                    <h2 class="text-lg font-medium text-mdText">結合するファイル</h2>
+                    <span id="fileCount" class="text-sm text-mdTextSecondary font-medium">0 ファイル</span>
+                </div>
+                
+                <div id="fileListContainer" class="border border-mdDivider rounded-lg overflow-hidden hidden">
+                    <ul id="fileList" class="divide-y divide-mdDivider max-h-80 overflow-y-auto">
+                        <!-- ファイルアイテムがここにJavaScriptで追加されます -->
+                    </ul>
+                </div>
+                
+                <!-- 空の状態 -->
+                <div id="emptyState" class="py-8 text-center text-mdTextSecondary border border-transparent">
+                    ファイルはまだ追加されていません
+                </div>
+            </div>
+
+            <!-- アクションエリア -->
+            <div class="mt-8 flex justify-end gap-3 pt-4 border-t border-mdDivider">
+                <button id="clearBtn" class="hidden px-4 py-2 text-mdTextSecondary hover:bg-slate-100 rounded-md font-medium transition-colors btn-ripple">
+                    すべてクリア
+                </button>
+                <button id="mergeBtn" class="px-6 py-2.5 bg-mdPrimary text-white rounded-md font-medium shadow-md-1 hover:bg-mdPrimaryDark hover:shadow-md-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none transition-all flex items-center gap-2 btn-ripple" disabled>
+                    <span id="mergeBtnIcon" class="material-icons-outlined text-sm">merge</span>
+                    <span id="mergeBtnText">結合してダウンロード</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ================= 分割モード (Split Section) ================= -->
+        <div id="splitSection" class="hidden">
+            <!-- 分割用ドラッグ＆ドロップエリア -->
+            <div id="splitDropzone" class="border-2 border-dashed border-slate-300 rounded-lg p-8 text-center cursor-pointer transition-colors duration-200 hover:bg-slate-50 hover:border-slate-400 group">
+                <input type="file" id="splitFileInput" accept="application/pdf" class="hidden">
+                <span class="material-icons-outlined text-5xl text-slate-400 group-hover:text-mdPrimary transition-colors duration-200">file_copy</span>
+                <h3 class="mt-4 text-lg font-medium text-mdText">分割したいPDFを1つ選択またはドロップ</h3>
+                <p class="mt-1 text-sm text-mdTextSecondary">※パスワード保護されていないPDFを選択してください</p>
+            </div>
+
+            <!-- 選択されたファイルの情報と分割設定 -->
+            <div id="splitConfigArea" class="hidden mt-6">
+                <!-- ファイル情報カード -->
+                <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between mb-6 shadow-sm">
+                    <div class="flex items-center gap-3 overflow-hidden">
+                        <span class="material-icons-outlined text-mdPrimary text-3xl shrink-0">description</span>
+                        <div class="overflow-hidden">
+                            <p id="splitFileName" class="font-medium text-mdText truncate" title=""></p>
+                            <p id="splitFileInfo" class="text-sm text-mdTextSecondary"></p>
+                        </div>
+                    </div>
+                    <button id="splitRemoveFileBtn" class="shrink-0 text-slate-400 hover:text-red-600 p-2 rounded-full hover:bg-red-50 transition-colors" title="削除">
+                        <span class="material-icons-outlined">close</span>
+                    </button>
+                </div>
+
+                <!-- 分割オプション -->
+                <h3 class="text-base font-medium text-mdText mb-3">分割方法</h3>
+                <div class="space-y-3">
+                    <label class="flex items-start gap-3 p-4 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors shadow-sm">
+                        <input type="radio" name="splitMethod" value="all" class="mt-1 w-4 h-4 text-mdPrimary focus:ring-mdPrimary border-gray-300" checked>
+                        <div>
+                            <p class="font-medium text-mdText text-sm">すべてのページを1ページずつ分割</p>
+                            <p class="text-xs text-mdTextSecondary mt-1">各ページが個別のPDFファイルになります</p>
+                        </div>
+                    </label>
+                    
+                    <label class="flex items-start gap-3 p-4 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors shadow-sm">
+                        <input type="radio" name="splitMethod" value="range" class="mt-1 w-4 h-4 text-mdPrimary focus:ring-mdPrimary border-gray-300">
+                        <div class="w-full">
+                            <p class="font-medium text-mdText text-sm">ページ範囲を指定して分割</p>
+                            <p class="text-xs text-mdTextSecondary mt-1 mb-3">カンマ区切りで複数の範囲を指定できます</p>
+                            <input type="text" id="splitRangeInput" placeholder="例: 1-3, 5, 7-10" class="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-mdPrimary focus:border-transparent text-sm disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-colors" disabled>
+                        </div>
+                    </label>
+                </div>
+
+                <!-- 分割アクションエリア -->
+                <div class="mt-8 flex justify-end gap-3 pt-4 border-t border-mdDivider">
+                    <button id="splitBtn" class="px-6 py-2.5 bg-mdPrimary text-white rounded-md font-medium shadow-md-1 hover:bg-mdPrimaryDark hover:shadow-md-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:shadow-none transition-all flex items-center gap-2 btn-ripple">
+                        <span id="splitBtnIcon" class="material-icons-outlined text-sm">call_split</span>
+                        <span id="splitBtnText">分割してダウンロード (ZIP)</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- フッター -->
+    <footer class="mt-12 text-sm text-mdTextSecondary text-center">
+        <p>処理はすべてブラウザ上で行われます。サーバーにファイルが送信されることはありません。</p>
+    </footer>
+
+    <!-- アプリケーションロジック -->
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // === 状態管理 ===
+            let currentMode = 'merge'; // 'merge' or 'split'
+            let pdfFiles = [];
+            
+            // 分割モード用状態
+            let splitFileObj = null;
+            let splitTotalPages = 0;
+            let splitPdfArrayBuffer = null;
+
+            // === DOM要素の取得 (共通・タブ) ===
+            const tabMerge = document.getElementById('tabMerge');
+            const tabSplit = document.getElementById('tabSplit');
+            const mergeSection = document.getElementById('mergeSection');
+            const splitSection = document.getElementById('splitSection');
+            const errorMessage = document.getElementById('errorMessage');
+            const errorText = document.getElementById('errorText');
+
+            // === DOM要素の取得 (結合モード) ===
+            const dropzone = document.getElementById('dropzone');
+            const fileInput = document.getElementById('fileInput');
+            const fileList = document.getElementById('fileList');
+            const fileListContainer = document.getElementById('fileListContainer');
+            const emptyState = document.getElementById('emptyState');
+            const fileCount = document.getElementById('fileCount');
+            const mergeBtn = document.getElementById('mergeBtn');
+            const clearBtn = document.getElementById('clearBtn');
+            const mergeBtnIcon = document.getElementById('mergeBtnIcon');
+            const mergeBtnText = document.getElementById('mergeBtnText');
+
+            // === DOM要素の取得 (分割モード) ===
+            const splitDropzone = document.getElementById('splitDropzone');
+            const splitFileInput = document.getElementById('splitFileInput');
+            const splitConfigArea = document.getElementById('splitConfigArea');
+            const splitFileName = document.getElementById('splitFileName');
+            const splitFileInfo = document.getElementById('splitFileInfo');
+            const splitRemoveFileBtn = document.getElementById('splitRemoveFileBtn');
+            const splitRangeInput = document.getElementById('splitRangeInput');
+            const splitMethodRadios = document.querySelectorAll('input[name="splitMethod"]');
+            const splitBtn = document.getElementById('splitBtn');
+            const splitBtnIcon = document.getElementById('splitBtnIcon');
+            const splitBtnText = document.getElementById('splitBtnText');
+
+            // === イベントリスナーの登録 ===
+
+            // タブ切り替え
+            tabMerge.addEventListener('click', () => switchMode('merge'));
+            tabSplit.addEventListener('click', () => switchMode('split'));
+
+            // 結合モード: クリックでファイル選択
+            dropzone.addEventListener('click', () => fileInput.click());
+
+            // ファイルが選択された時
+            fileInput.addEventListener('change', (e) => {
+                handleFiles(e.target.files);
+                fileInput.value = ''; // 同じファイルを再度選べるようにリセット
+            });
+
+            // ドラッグ＆ドロップ
+            dropzone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropzone.classList.add('dropzone-active');
+            });
+
+            dropzone.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                dropzone.classList.remove('dropzone-active');
+            });
+
+            dropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropzone.classList.remove('dropzone-active');
+                if (e.dataTransfer.files.length > 0) {
+                    handleFiles(e.dataTransfer.files);
+                }
+            });
+
+            // クリアボタン
+            clearBtn.addEventListener('click', () => {
+                pdfFiles = [];
+                updateUI();
+                hideError();
+            });
+
+            // 結合ボタン
+            mergeBtn.addEventListener('click', mergePDFs);
+
+            // 分割モード: イベントリスナー
+            splitDropzone.addEventListener('click', () => splitFileInput.click());
+            
+            splitFileInput.addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    handleSplitFile(e.target.files[0]);
+                }
+                splitFileInput.value = '';
+            });
+
+            splitDropzone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                splitDropzone.classList.add('dropzone-active');
+            });
+
+            splitDropzone.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                splitDropzone.classList.remove('dropzone-active');
+            });
+
+            splitDropzone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                splitDropzone.classList.remove('dropzone-active');
+                if (e.dataTransfer.files.length > 0) {
+                    handleSplitFile(e.dataTransfer.files[0]);
+                }
+            });
+
+            splitRemoveFileBtn.addEventListener('click', () => {
+                clearSplitFile();
+            });
+
+            splitMethodRadios.forEach(radio => {
+                radio.addEventListener('change', (e) => {
+                    if (e.target.value === 'range') {
+                        splitRangeInput.disabled = false;
+                        splitRangeInput.focus();
+                    } else {
+                        splitRangeInput.disabled = true;
+                        hideError();
+                    }
+                });
+            });
+
+            splitBtn.addEventListener('click', splitPDF);
+
+
+            // === 関数定義 ===
+
+            // タブ切り替え処理
+            function switchMode(mode) {
+                currentMode = mode;
+                hideError();
+                
+                if (mode === 'merge') {
+                    // タブの見た目
+                    tabMerge.classList.replace('border-transparent', 'border-mdPrimary');
+                    tabMerge.classList.replace('text-mdTextSecondary', 'text-mdPrimary');
+                    tabSplit.classList.replace('border-mdPrimary', 'border-transparent');
+                    tabSplit.classList.replace('text-mdPrimary', 'text-mdTextSecondary');
+                    
+                    // セクションの表示切替
+                    mergeSection.classList.remove('hidden');
+                    splitSection.classList.add('hidden');
+                } else {
+                    tabSplit.classList.replace('border-transparent', 'border-mdPrimary');
+                    tabSplit.classList.replace('text-mdTextSecondary', 'text-mdPrimary');
+                    tabMerge.classList.replace('border-mdPrimary', 'border-transparent');
+                    tabMerge.classList.replace('text-mdPrimary', 'text-mdTextSecondary');
+                    
+                    splitSection.classList.remove('hidden');
+                    mergeSection.classList.add('hidden');
+                }
+            }
+
+            // ファイル処理 (結合用)
+            function handleFiles(files) {
+                hideError();
+                let addedCount = 0;
+                
+                Array.from(files).forEach(file => {
+                    if (file.type === 'application/pdf') {
+                        // 重複チェック（名前とサイズで簡易的に）
+                        const isDuplicate = pdfFiles.some(f => f.name === file.name && f.size === file.size);
+                        if (!isDuplicate) {
+                            pdfFiles.push(file);
+                            addedCount++;
+                        }
+                    } else {
+                        showError('PDFファイルのみ対応しています。PDF以外のファイルはスキップされました。');
+                    }
+                });
+
+                if (addedCount > 0) {
+                    updateUI();
+                }
+            }
+
+            // UIの更新
+            function updateUI() {
+                // ファイル数の更新
+                fileCount.textContent = `${pdfFiles.length} ファイル`;
+
+                // リスト・空状態の表示切替
+                if (pdfFiles.length > 0) {
+                    fileListContainer.classList.remove('hidden');
+                    emptyState.classList.add('hidden');
+                    clearBtn.classList.remove('hidden');
+                    // 2つ以上のファイルがないと結合できない
+                    mergeBtn.disabled = pdfFiles.length < 2; 
+                } else {
+                    fileListContainer.classList.add('hidden');
+                    emptyState.classList.remove('hidden');
+                    clearBtn.classList.add('hidden');
+                    mergeBtn.disabled = true;
+                }
+
+                // リストの描画
+                renderList();
+            }
+
+            // リストの描画
+            function renderList() {
+                fileList.innerHTML = '';
+                
+                pdfFiles.forEach((file, index) => {
+                    const li = document.createElement('li');
+                    li.className = 'flex items-center justify-between p-3 sm:p-4 hover:bg-slate-50 transition-colors list-item-enter bg-white';
+                    // 少しずつ遅延させてアニメーション
+                    li.style.animationDelay = `${Math.min(index * 0.05, 0.5)}s`;
+
+                    const fileSize = formatBytes(file.size);
+
+                    li.innerHTML = `
+                        <div class="flex items-center gap-3 overflow-hidden">
+                            <span class="material-icons-outlined text-mdTextSecondary">description</span>
+                            <div class="flex flex-col overflow-hidden">
+                                <span class="text-sm font-medium text-mdText truncate" title="${file.name}">${file.name}</span>
+                                <span class="text-xs text-mdTextSecondary">${fileSize}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0 ml-2">
+                            <button class="p-1.5 text-slate-400 hover:text-mdPrimary hover:bg-slate-100 rounded-full transition-colors disabled:opacity-30 disabled:hover:bg-transparent" 
+                                onclick="moveUp(${index})" ${index === 0 ? 'disabled' : ''} title="上に移動">
+                                <span class="material-icons-outlined text-sm">arrow_upward</span>
+                            </button>
+                            <button class="p-1.5 text-slate-400 hover:text-mdPrimary hover:bg-slate-100 rounded-full transition-colors disabled:opacity-30 disabled:hover:bg-transparent" 
+                                onclick="moveDown(${index})" ${index === pdfFiles.length - 1 ? 'disabled' : ''} title="下に移動">
+                                <span class="material-icons-outlined text-sm">arrow_downward</span>
+                            </button>
+                            <button class="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-full transition-colors ml-1" 
+                                onclick="removeFile(${index})" title="削除">
+                                <span class="material-icons-outlined text-sm">close</span>
+                            </button>
+                        </div>
+                    `;
+                    fileList.appendChild(li);
+                });
+            }
+
+            // グローバルスコープから呼び出せるようにする
+            window.moveUp = (index) => {
+                if (index > 0) {
+                    const temp = pdfFiles[index];
+                    pdfFiles[index] = pdfFiles[index - 1];
+                    pdfFiles[index - 1] = temp;
+                    updateUI();
+                }
+            };
+
+            window.moveDown = (index) => {
+                if (index < pdfFiles.length - 1) {
+                    const temp = pdfFiles[index];
+                    pdfFiles[index] = pdfFiles[index + 1];
+                    pdfFiles[index + 1] = temp;
+                    updateUI();
+                }
+            };
+
+            window.removeFile = (index) => {
+                pdfFiles.splice(index, 1);
+                updateUI();
+                hideError();
+            };
+
+            // PDF結合処理
+            async function mergePDFs() {
+                if (pdfFiles.length < 2) return;
+
+                hideError();
+                setLoadingState(true);
+
+                try {
+                    const { PDFDocument } = PDFLib;
+                    // 空のPDFドキュメントを作成
+                    const mergedPdf = await PDFDocument.create();
+
+                    // 各ファイルを読み込み、ページをコピーして追加
+                    for (const file of pdfFiles) {
+                        try {
+                            const arrayBuffer = await file.arrayBuffer();
+                            const pdf = await PDFDocument.load(arrayBuffer);
+                            const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
+                            copiedPages.forEach((page) => mergedPdf.addPage(page));
+                        } catch (err) {
+                            console.error(`Error processing file ${file.name}:`, err);
+                            throw new Error(`ファイル「${file.name}」の読み込みに失敗しました。暗号化されているか、破損している可能性があります。`);
+                        }
+                    }
+
+                    // 結合したPDFを保存（バイト配列として）
+                    const mergedPdfBytes = await mergedPdf.save();
+                    
+                    // Blobを作成してダウンロードリンクを生成
+                    const blob = new Blob([mergedPdfBytes], { type: 'application/pdf' });
+                    const url = URL.createObjectURL(blob);
+                    
+                    // 自動的にダウンロードを開始
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `merged_${getFormattedDate()}.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    
+                    // 後処理
+                    setTimeout(() => {
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    }, 100);
+
+                } catch (error) {
+                    showError(error.message || 'PDFの結合中に予期せぬエラーが発生しました。');
+                } finally {
+                    setLoadingState(false);
+                }
+            }
+
+            // ================= 分割モードの関数 =================
+
+            // 分割するファイルの読み込み処理
+            async function handleSplitFile(file) {
+                hideError();
+                
+                if (file.type !== 'application/pdf') {
+                    showError('PDFファイルのみ対応しています。');
+                    return;
+                }
+
+                setSplitLoadingState(true, '読み込み中...');
+                
+                try {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const { PDFDocument } = PDFLib;
+                    const pdfDoc = await PDFDocument.load(arrayBuffer);
+                    
+                    splitTotalPages = pdfDoc.getPageCount();
+                    splitFileObj = file;
+                    splitPdfArrayBuffer = arrayBuffer; // 処理用にメモリ保持
+
+                    // UIの更新
+                    splitFileName.textContent = file.name;
+                    splitFileName.title = file.name;
+                    splitFileInfo.textContent = `${formatBytes(file.size)} • 全 ${splitTotalPages} ページ`;
+                    
+                    splitDropzone.classList.add('hidden');
+                    splitConfigArea.classList.remove('hidden');
+
+                } catch (error) {
+                    console.error("PDF load error:", error);
+                    showError('ファイルの読み込みに失敗しました。暗号化されているか、破損している可能性があります。');
+                    clearSplitFile();
+                } finally {
+                    setSplitLoadingState(false);
+                }
+            }
+
+            // 分割設定のクリア
+            function clearSplitFile() {
+                splitFileObj = null;
+                splitTotalPages = 0;
+                splitPdfArrayBuffer = null;
+                
+                splitDropzone.classList.remove('hidden');
+                splitConfigArea.classList.add('hidden');
+                hideError();
+                
+                // 設定をデフォルトに戻す
+                document.querySelector('input[name="splitMethod"][value="all"]').checked = true;
+                splitRangeInput.disabled = true;
+                splitRangeInput.value = '';
+            }
+
+            // PDF分割・ZIP生成処理
+            async function splitPDF() {
+                if (!splitFileObj || !splitPdfArrayBuffer) return;
+                
+                const splitMethod = document.querySelector('input[name="splitMethod"]:checked').value;
+                let ranges = [];
+
+                // 範囲のバリデーション
+                if (splitMethod === 'range') {
+                    const inputText = splitRangeInput.value;
+                    ranges = parseRanges(inputText, splitTotalPages);
+                    if (!ranges) {
+                        showError('ページ範囲の指定が正しくありません。「1-3, 5」のように、1から最大ページ数の間で指定してください。');
+                        return;
+                    }
+                } else {
+                    // "all" の場合は1ページずつの範囲を作る
+                    for (let i = 1; i <= splitTotalPages; i++) {
+                        ranges.push({start: i, end: i});
+                    }
+                }
+
+                hideError();
+                setSplitLoadingState(true, '分割処理中...');
+
+                try {
+                    const { PDFDocument } = PDFLib;
+                    const sourcePdf = await PDFDocument.load(splitPdfArrayBuffer);
+                    const zip = new JSZip();
+                    
+                    // オリジナルファイル名（拡張子抜き）
+                    const baseFileName = splitFileObj.name.replace(/\.[^/.]+$/, "");
+
+                    for (let r = 0; r < ranges.length; r++) {
+                        const range = ranges[r];
+                        const newPdf = await PDFDocument.create();
+                        
+                        // rangeのstart, endからインデックス配列を作成 (0始まり)
+                        const indices = [];
+                        for(let i = range.start - 1; i <= range.end - 1; i++) {
+                            indices.push(i);
+                        }
+                        
+                        // 指定したページをコピーして新しいPDFに追加
+                        const copiedPages = await newPdf.copyPages(sourcePdf, indices);
+                        copiedPages.forEach(p => newPdf.addPage(p));
+                        
+                        const pdfBytes = await newPdf.save();
+                        
+                        // 抽出したPDFのファイル名を決定
+                        let outFileName = '';
+                        if (range.start === range.end) {
+                            // 桁数を揃える (例: page01.pdf)
+                            const padLen = String(splitTotalPages).length;
+                            const pageNum = String(range.start).padStart(padLen, '0');
+                            outFileName = `${baseFileName}_page${pageNum}.pdf`;
+                        } else {
+                            outFileName = `${baseFileName}_pages${range.start}-${range.end}.pdf`;
+                        }
+                        
+                        // ZIPに追加
+                        zip.file(outFileName, pdfBytes);
+                    }
+
+                    // ZIPファイルの生成
+                    const zipBlob = await zip.generateAsync({ type: "blob" });
+                    const url = URL.createObjectURL(zipBlob);
+                    
+                    // ダウンロード開始
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `split_${baseFileName}_${getFormattedDate()}.zip`;
+                    document.body.appendChild(a);
+                    a.click();
+                    
+                    setTimeout(() => {
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    }, 100);
+
+                } catch (error) {
+                    console.error("Split error:", error);
+                    showError(error.message || 'PDFの分割中にエラーが発生しました。');
+                } finally {
+                    setSplitLoadingState(false);
+                }
+            }
+
+            // ページ範囲文字列のパース処理
+            function parseRanges(text, maxPage) {
+                const parts = text.split(',').map(s => s.trim()).filter(s => s);
+                if (parts.length === 0) return null;
+                
+                const result = [];
+                for (const part of parts) {
+                    if (part.includes('-')) {
+                        const [startStr, endStr] = part.split('-');
+                        const s = parseInt(startStr, 10);
+                        const e = parseInt(endStr, 10);
+                        if (isNaN(s) || isNaN(e) || s < 1 || e > maxPage || s > e) return null;
+                        result.push({start: s, end: e});
+                    } else {
+                        const p = parseInt(part, 10);
+                        if (isNaN(p) || p < 1 || p > maxPage) return null;
+                        result.push({start: p, end: p});
+                    }
+                }
+                return result;
+            }
+
+            // 分割ボタン周辺のUI状態制御
+            function setSplitLoadingState(isLoading, text = '処理中...') {
+                if (isLoading) {
+                    splitBtn.disabled = true;
+                    splitRemoveFileBtn.disabled = true;
+                    splitRangeInput.disabled = true;
+                    document.querySelectorAll('input[name="splitMethod"]').forEach(r => r.disabled = true);
+                    splitBtnIcon.textContent = 'hourglass_empty';
+                    splitBtnIcon.classList.add('animate-spin');
+                    splitBtnText.textContent = text;
+                } else {
+                    splitBtn.disabled = false;
+                    splitRemoveFileBtn.disabled = false;
+                    
+                    const isRange = document.querySelector('input[name="splitMethod"]:checked').value === 'range';
+                    splitRangeInput.disabled = !isRange;
+                    document.querySelectorAll('input[name="splitMethod"]').forEach(r => r.disabled = false);
+                    
+                    splitBtnIcon.textContent = 'call_split';
+                    splitBtnIcon.classList.remove('animate-spin');
+                    splitBtnText.textContent = '分割してダウンロード (ZIP)';
+                }
+            }
+
+            // === ユーティリティ関数 ===
+
+            // ローディング状態の切り替え (結合用)
+            function setLoadingState(isLoading) {
+                if (isLoading) {
+                    mergeBtn.disabled = true;
+                    clearBtn.disabled = true;
+                    dropzone.style.pointerEvents = 'none';
+                    mergeBtnIcon.textContent = 'hourglass_empty';
+                    mergeBtnIcon.classList.add('animate-spin');
+                    mergeBtnText.textContent = '結合処理中...';
+                } else {
+                    mergeBtn.disabled = pdfFiles.length < 2;
+                    clearBtn.disabled = false;
+                    dropzone.style.pointerEvents = 'auto';
+                    mergeBtnIcon.textContent = 'merge';
+                    mergeBtnIcon.classList.remove('animate-spin');
+                    mergeBtnText.textContent = '結合してダウンロード';
+                }
+            }
+
+            // エラー表示
+            function showError(message) {
+                errorText.textContent = message;
+                errorMessage.classList.remove('hidden');
+            }
+
+            // エラー非表示
+            function hideError() {
+                errorMessage.classList.add('hidden');
+            }
+
+            // バイト数を読みやすい形式に変換
+            function formatBytes(bytes, decimals = 1) {
+                if (bytes === 0) return '0 Bytes';
+                const k = 1024;
+                const dm = decimals < 0 ? 0 : decimals;
+                const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+                const i = Math.floor(Math.log(bytes) / Math.log(k));
+                return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+            }
+
+            // 日付文字列の生成（ダウンロードファイル名用）
+            function getFormattedDate() {
+                const now = new Date();
+                const pad = (n) => n.toString().padStart(2, '0');
+                return `${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
+            }
+        });
+    </script>
+</body>
+</html>
